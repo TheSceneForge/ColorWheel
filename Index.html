@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Color Calculator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #FDFAF7; /* Custom Background */
+            color: #030303; /* Custom Text */
+        }
+        .canvas-wrapper {
+            position: relative;
+            cursor: pointer;
+        }
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            touch-action: none;
+        }
+        .color-swatch {
+            width: 40px;
+            height: 40px;
+            border-radius: 0.25rem;
+            border: 2px solid #d1d5db; /* gray-300 */
+        }
+        .copy-btn {
+            background-color: #e5e7eb; /* gray-200 */
+            transition: background-color 0.2s;
+        }
+        .copy-btn:hover {
+            background-color: #d1d5db; /* gray-300 */
+        }
+        .copy-btn:active {
+            background-color: #9ca3af; /* gray-400 */
+        }
+        /* Custom focus ring color */
+        .focus\:ring-accent:focus {
+            --tw-ring-color: #D63129;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+        <!-- Left Column: Color Wheel -->
+        <div class="canvas-wrapper w-full max-w-md mx-auto aspect-square">
+            <canvas id="wheelCanvas"></canvas>
+            <canvas id="selectorCanvas"></canvas>
+        </div>
+
+        <!-- Right Column: Controls and Info -->
+        <div class="bg-white p-6 rounded-lg shadow-lg space-y-6 border border-gray-200">
+            <div>
+                <label for="harmony-select" class="block text-sm font-medium text-gray-600 mb-2">Color Harmony</label>
+                <select id="harmony-select" class="w-full bg-white border border-gray-300 rounded-md p-2 focus:ring-2 focus:ring-accent focus:outline-none text-black">
+                    <option value="complementary">Complementary</option>
+                    <option value="monochromatic">Monochromatic</option>
+                    <option value="analogous">Analogous</option>
+                    <option value="split-complementary">Split Complementary</option>
+                    <option value="triadic">Triadic</option>
+                    <option value="tetradic">Tetradic</option>
+                </select>
+            </div>
+            <div id="color-info-panel" class="space-y-4">
+                <!-- Color info will be dynamically inserted here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const wheelCanvas = document.getElementById('wheelCanvas');
+        const wheelCtx = wheelCanvas.getContext('2d');
+        const selectorCanvas = document.getElementById('selectorCanvas');
+        const selectorCtx = selectorCanvas.getContext('2d');
+        const wrapper = document.querySelector('.canvas-wrapper');
+        const harmonySelect = document.getElementById('harmony-select');
+        const infoPanel = document.getElementById('color-info-panel');
+
+        let size, centerX, centerY, radius;
+        let mainAngle = 0; // Angle in degrees
+        let mainDistance = 0; // Distance from center
+        let isDragging = false;
+        let currentHarmony = 'complementary';
+
+        // --- HSL/RGB/HEX Conversion Utilities ---
+        function hslToRgb(h, s, l) {
+            s /= 100; l /= 100;
+            let c = (1 - Math.abs(2 * l - 1)) * s,
+                x = c * (1 - Math.abs((h / 60) % 2 - 1)),
+                m = l - c / 2, r = 0, g = 0, b = 0;
+            if (0 <= h && h < 60) { [r, g, b] = [c, x, 0]; }
+            else if (60 <= h && h < 120) { [r, g, b] = [x, c, 0]; }
+            else if (120 <= h && h < 180) { [r, g, b] = [0, c, x]; }
+            else if (180 <= h && h < 240) { [r, g, b] = [0, x, c]; }
+            else if (240 <= h && h < 300) { [r, g, b] = [x, 0, c]; }
+            else if (300 <= h && h < 360) { [r, g, b] = [c, 0, x]; }
+            r = Math.round((r + m) * 255); g = Math.round((g + m) * 255); b = Math.round((b + m) * 255);
+            return { r, g, b };
+        }
+
+        function rgbToHex(r, g, b) {
+            return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase();
+        }
+
+        // --- Canvas Setup and Drawing ---
+        function setupCanvas() {
+            const containerSize = wrapper.clientWidth;
+            [wheelCanvas, selectorCanvas].forEach(canvas => {
+                canvas.width = containerSize * window.devicePixelRatio;
+                canvas.height = containerSize * window.devicePixelRatio;
+                canvas.style.width = `${containerSize}px`;
+                canvas.style.height = `${containerSize}px`;
+            });
+            size = wheelCanvas.width;
+            centerX = size / 2;
+            centerY = size / 2;
+            radius = size / 2 * 0.95; // Adjusted radius for no labels
+            mainDistance = radius * 0.75; // Start in the middle
+            drawColorWheel();
+            updateAll();
+        }
+
+        function drawColorWheel() {
+            for (let angle = 0; angle < 360; angle++) {
+                const startAngleRad = (angle - 90) * Math.PI / 180;
+                const endAngleRad = (angle + 1 - 90) * Math.PI / 180;
+                const gradient = wheelCtx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+                gradient.addColorStop(0, `hsl(${angle}, 100%, 95%)`);
+                gradient.addColorStop(0.5, `hsl(${angle}, 100%, 50%)`);
+                gradient.addColorStop(1, `hsl(${angle}, 100%, 5%)`);
+                
+                wheelCtx.beginPath();
+                wheelCtx.moveTo(centerX, centerY);
+                wheelCtx.arc(centerX, centerY, radius, startAngleRad, endAngleRad);
+                wheelCtx.closePath();
+                wheelCtx.fillStyle = gradient;
+                wheelCtx.fill();
+            }
+        }
+        
+        function drawSelectors() {
+            selectorCtx.clearRect(0, 0, size, size);
+            const selectorRadius = size * 0.025;
+            const harmonyAngles = getHarmonyAngles(mainAngle);
+
+            harmonyAngles.forEach((angle, index) => {
+                const rad = (angle - 90) * Math.PI / 180;
+                const x = centerX + mainDistance * Math.cos(rad);
+                const y = centerY + mainDistance * Math.sin(rad);
+
+                selectorCtx.beginPath();
+                selectorCtx.arc(x, y, selectorRadius, 0, 2 * Math.PI);
+                
+                const normalizedDist = mainDistance / radius;
+                let light;
+                if (normalizedDist < 0.5) {
+                    light = 95 - (normalizedDist / 0.5) * 45;
+                } else {
+                    light = 50 - ((normalizedDist - 0.5) / 0.5) * 45;
+                }
+
+                selectorCtx.fillStyle = `hsl(${angle}, 100%, ${light}%)`;
+                selectorCtx.fill();
+                selectorCtx.strokeStyle = index === 0 ? '#D63129' : '#FFFFFF'; // Accent for main, white for others
+                selectorCtx.lineWidth = size * 0.01;
+                selectorCtx.stroke();
+            });
+        }
+
+        // --- Logic ---
+        function getHarmonyAngles(baseAngle) {
+            const angles = [baseAngle];
+            switch (currentHarmony) {
+                case 'monochromatic':
+                    if (angles.length < 3) {
+                         angles.push(baseAngle, baseAngle);
+                    }
+                    break;
+                case 'analogous':
+                    angles.push((baseAngle - 30 + 360) % 360, (baseAngle + 30) % 360);
+                    break;
+                case 'split-complementary':
+                    angles.push((baseAngle + 150) % 360, (baseAngle + 210) % 360);
+                    break;
+                case 'triadic':
+                    angles.push((baseAngle + 120) % 360, (baseAngle + 240) % 360);
+                    break;
+                case 'tetradic':
+                    angles.push((baseAngle + 90) % 360, (baseAngle + 180) % 360, (baseAngle + 270) % 360);
+                    break;
+                case 'complementary':
+                default:
+                    angles.push((baseAngle + 180) % 360);
+                    break;
+            }
+            return angles;
+        }
+
+        function updateInfoPanel() {
+            const harmonyAngles = getHarmonyAngles(mainAngle);
+            infoPanel.innerHTML = '';
+
+            const normalizedDist = mainDistance / radius;
+            let mainSat = 100;
+            let mainLight;
+            if (normalizedDist < 0.5) {
+                mainLight = 95 - (normalizedDist / 0.5) * 45;
+            } else {
+                mainLight = 50 - ((normalizedDist - 0.5) / 0.5) * 45;
+            }
+
+            harmonyAngles.forEach((angle, index) => {
+                let s = mainSat, l = mainLight;
+
+                if(currentHarmony === 'monochromatic') {
+                    l = Math.max(5, Math.min(95, mainLight - 30 + (index * 30)));
+                    s = 100;
+                }
+                
+                const {r, g, b} = hslToRgb(angle, s, l);
+                const hex = rgbToHex(r, g, b);
+
+                const colorDiv = document.createElement('div');
+                colorDiv.className = 'flex items-center gap-4';
+                colorDiv.innerHTML = `
+                    <div class="color-swatch flex-shrink-0" style="background-color: ${hex};"></div>
+                    <div class="flex-grow grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                        <div class="font-semibold text-gray-800">HEX</div>
+                        <div class="flex items-center">
+                            <span class="font-mono text-gray-700">${hex}</span>
+                            <button class="copy-btn ml-auto p-1 rounded" data-copy="${hex}">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                            </button>
+                        </div>
+                        <div class="font-semibold text-gray-800">RGB</div>
+                        <div class="flex items-center">
+                             <span class="font-mono text-gray-700">${r}, ${g}, ${b}</span>
+                             <button class="copy-btn ml-auto p-1 rounded" data-copy="${r}, ${g}, ${b}">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                            </button>
+                        </div>
+                    </div>
+                `;
+                infoPanel.appendChild(colorDiv);
+            });
+        }
+
+        function updateAll() {
+            drawSelectors();
+            updateInfoPanel();
+        }
+
+        // --- Event Handlers ---
+        function handleInteraction(e) {
+            e.preventDefault();
+            const rect = wrapper.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            const scaleX = size / rect.width;
+            const scaleY = size / rect.height;
+
+            const canvasX = (clientX - rect.left) * scaleX;
+            const canvasY = (clientY - rect.top) * scaleY;
+
+            const x = canvasX - centerX;
+            const y = canvasY - centerY;
+
+            const dist = Math.sqrt(x * x + y * y);
+            mainDistance = Math.min(dist, radius);
+
+            const angleRad = Math.atan2(y, x);
+            mainAngle = (angleRad * 180 / Math.PI + 360 + 90) % 360;
+            updateAll();
+        }
+
+        function startDrag(e) {
+            isDragging = true;
+            handleInteraction(e);
+        }
+
+        function onDrag(e) {
+            if (isDragging) {
+                handleInteraction(e);
+            }
+        }
+
+        function endDrag() {
+            isDragging = false;
+        }
+        
+        infoPanel.addEventListener('click', e => {
+            const button = e.target.closest('.copy-btn');
+            if(button) {
+                const textToCopy = button.dataset.copy;
+                const textarea = document.createElement('textarea');
+                textarea.value = textToCopy;
+                document.body.appendChild(textarea);
+                textarea.select();
+                document.execCommand('copy');
+                document.body.removeChild(textarea);
+
+                const originalIcon = button.innerHTML;
+                button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" style="color: #D63129;" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>';
+                setTimeout(() => { button.innerHTML = originalIcon; }, 1000);
+            }
+        });
+        
+        harmonySelect.addEventListener('change', e => {
+            currentHarmony = e.target.value;
+            updateAll();
+        });
+
+        window.addEventListener('resize', setupCanvas);
+        wrapper.addEventListener('mousedown', startDrag);
+        window.addEventListener('mousemove', onDrag);
+        window.addEventListener('mouseup', endDrag);
+        wrapper.addEventListener('touchstart', startDrag);
+        window.addEventListener('touchmove', onDrag);
+        window.addEventListener('touchend', endDrag);
+
+        // --- Initialization ---
+        setupCanvas();
+    });
+    </script>
+</body>
+</html>
